@@ -122,7 +122,12 @@
     catch (e) { $('message').textContent = 'Could not load: ' + e.message; }
   }
 
-  const pay = (d) => call('/api/settle', 'POST', { id: crypto.randomUUID(), from: d.from, to: d.to, amount: d.cents });
+  // Sends the newest entry this page knows, so a payment someone else just recorded is not repeated.
+  async function pay(d, last = data.entries[0].id) {
+    const id = crypto.randomUUID();
+    await call('/api/settle', 'POST', { id, from: d.from, to: d.to, amount: d.cents, last });
+    return id;
+  }
 
   function render() {
     const people = data.members.map((m) => [m.id, m.name]);
@@ -152,7 +157,7 @@
     const owing = mine.filter((d) => d.from === me);
     $('summary').textContent = mine.length
       ? `You owe ${money(sum(owing))} · You are owed ${money(sum(mine) - sum(owing))}`
-      : 'All square 🎉';
+      : chosen ? 'Nothing to pay between you' : 'All square 🎉';
     $('mine').replaceChildren(...mine.map((d) => {
       const iOwe = d.from === me;
       const text = iOwe ? `You owe ${name(d.to)} ${money(d.cents)}` : `${name(d.from)} owes you ${money(d.cents)}`;
@@ -164,7 +169,7 @@
     $('settleAll').hidden = chosen !== 0 || owing.length < 2;
     $('settleAll').onclick = () => {
       if (!confirm(`Mark ${money(sum(owing))} to ${owing.length} people as paid?`)) return;
-      save(async () => { for (const d of owing) await pay(d); }, 'All paid');
+      save(async () => { let last; for (const d of owing) last = await pay(d, last); }, 'All paid');
     };
 
     $('all').replaceChildren(...(data.debts.length

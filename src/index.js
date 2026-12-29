@@ -97,19 +97,21 @@ async function addExpense(db, { id, description, amount, paidBy, sharedWith }) {
   return json({ ok: true });
 }
 
-async function settle(db, { id, from, to, amount }) {
+async function settle(db, { id, from, to, amount, last }) {
   const known = await memberIds(db);
-  if (!isUuid(id) || !isCents(amount) || from === to || !known.has(from) || !known.has(to)) return fail('Bad payment');
-  // The debt check and the insert are one statement, so two taps cannot pay the same debt twice.
+  if (!isUuid(id) || !isUuid(last) || !isCents(amount) || from === to || !known.has(from) || !known.has(to)) return fail('Bad payment');
+  // `last` is the newest entry the payer saw: if anything was added since, the transfers may have changed.
+  // The checks and the insert are one statement, so two taps cannot record the same payment twice.
   const [inserted] = await db.batch([
     db.prepare(`
       INSERT INTO entries (id, kind, description, paid_by)
-      SELECT ?1, 'payment', 'Payment', ?2 WHERE ?4 <= (
-        SELECT COALESCE(SUM(CASE
-          WHEN e.paid_by = ?3 AND s.member_id = ?2 THEN s.cents
-          WHEN e.paid_by = ?2 AND s.member_id = ?3 THEN -s.cents
-          ELSE 0 END), 0)
-        FROM shares s JOIN entries e ON e.id = s.entry_id)`).bind(id, from, to, amount),
+      SELECT ?1, 'payment', 'Payment', ?2
+      WHERE ?5 = (SELECT id FROM entries ORDER BY created_at DESC, rowid DESC LIMIT 1)
+        AND ?4 <= (
+          SELECT MIN(
+            SUM(((s.member_id = ?2) - (e.paid_by = ?2)) * s.cents), -- what the payer owes in total
+            SUM(((e.paid_by = ?3) - (s.member_id = ?3)) * s.cents)) -- what the receiver is owed in total
+          FROM shares s JOIN entries e ON e.id = s.entry_id)`).bind(id, from, to, amount, last),
     db.prepare('INSERT INTO shares (entry_id, member_id, cents) SELECT ?1, ?2, ?3 WHERE changes() = 1').bind(id, to, amount),
   ]);
   return inserted.meta.changes ? json({ ok: true }) : fail('Balance changed. Check it and try again.', 409);

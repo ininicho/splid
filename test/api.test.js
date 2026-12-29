@@ -54,7 +54,10 @@ async function setup() {
   const expense = { id: randomUUID(), description: 'food', amount: 5000, paidBy: 1, sharedWith: [1, 2] };
   assert.deepEqual(await (await post('/api/expenses', expense)).json(), { ok: true });
   const state = async () => (await send('GET', '/api/state')).json();
-  const pay = async (from, to, amount) => (await post('/api/settle', { id: randomUUID(), from, to, amount })).status;
+  const pay = async (from, to, amount, last) => {
+    last ??= (await state()).entries[0].id;
+    return (await post('/api/settle', { id: randomUUID(), from, to, amount, last })).status;
+  };
   return { post, expense, state, pay };
 }
 
@@ -75,4 +78,25 @@ test('a payment cannot exceed the debt, go the wrong way, or repeat', async () =
   const { entries, debts } = await state();
   assert.equal(entries.length, 2);
   assert.deepEqual(debts, []);
+});
+
+test('two people marking the same payment record it once', async () => {
+  const { post, state, pay } = await setup();
+  await post('/api/members', { name: 'Cy' });
+  await post('/api/members', { name: 'Di' });
+  // Bob now owes 5000 in total and Ann is owed 5000, so the balances alone would allow 2500 twice.
+  await post('/api/expenses', { id: randomUUID(), description: 'a', amount: 2500, paidBy: 3, sharedWith: [2] });
+  await post('/api/expenses', { id: randomUUID(), description: 'b', amount: 2500, paidBy: 1, sharedWith: [4] });
+  const last = (await state()).entries[0].id;
+  assert.equal(await pay(2, 1, 2500, last), 200);
+  assert.equal(await pay(2, 1, 2500, last), 409);
+});
+
+test('a debt can be paid to someone who never shared an expense with you', async () => {
+  const { post, state, pay } = await setup();
+  await post('/api/members', { name: 'Cy' });
+  await post('/api/expenses', { id: randomUUID(), description: 'a', amount: 2500, paidBy: 3, sharedWith: [1] });
+  assert.deepEqual((await state()).debts, [{ from: 2, to: 3, cents: 2500 }]);
+  assert.equal(await pay(2, 3, 2500), 200);
+  assert.deepEqual((await state()).debts, []);
 });

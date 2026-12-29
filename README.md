@@ -28,7 +28,7 @@ To change the code, run step 6 again. Everyone is signed out.
 ## How balances work
 
 - Balances are worked out from the full history each time, so they cannot drift.
-- Debts are netted between each pair of people. They are not rerouted through a third person.
+- Everyone's total is netted, then settled in the fewest transfers (exact for up to 12 people with a balance). You may be asked to pay someone you never shared an expense with.
 - Leftover cents from an uneven split go to the first people in the roommate list.
 - "I paid this" records a full payment of that balance. No money moves through the app.
 
