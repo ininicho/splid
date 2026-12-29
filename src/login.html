@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splid</title>
+<style>
+  :root { color-scheme: light dark; --accent: #d9622b; }
+  body { font: 16px/1.5 system-ui, sans-serif; display: grid; place-items: center; min-height: 90vh; margin: 0; }
+  form { display: grid; gap: .75rem; width: min(18rem, 90vw); text-align: center; }
+  input, button { font: inherit; padding: .7rem; border-radius: .6rem; border: 1px solid #8886; }
+  button { background: var(--accent); color: #fff; border: 0; font-weight: 600; }
+</style>
+<form>
+  <h1>💸 Splid</h1>
+  <label for="code">Access code</label>
+  <input id="code" type="password" autocomplete="current-password" required autofocus>
+  <button>Open</button>
+  <p id="error" role="alert"></p>
+</form>
+<script>
+  document.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault();
+    const res = await fetch('/login', { method: 'POST', body: JSON.stringify({ code: code.value }) });
+    if (res.ok) return location.reload();
+    error.textContent = (await res.json()).error;
+  };
+</script>
+</html>

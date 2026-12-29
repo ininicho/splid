@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splid</title>
+<style>
+  :root { color-scheme: light dark; --accent: #d9622b; --line: #8884; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 0 auto; padding: 1rem; }
+  header, li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+  h1 { margin: 0; font-size: 1.5rem; }
+  h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
+  section { border: 1px solid var(--line); border-radius: .8rem; padding: 1rem; margin-top: 1rem; }
+  input, select, button { font: inherit; padding: .5rem .7rem; border-radius: .5rem; border: 1px solid var(--line); }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.link { border: 0; background: none; text-decoration: underline; }
+  form { display: grid; gap: .6rem; }
+  label { display: grid; gap: .2rem; }
+  fieldset { border: 1px solid var(--line); border-radius: .5rem; display: flex; flex-wrap: wrap; gap: .8rem; }
+  fieldset label { display: flex; gap: .35rem; align-items: center; }
+  ul { list-style: none; padding: 0; margin: .5rem 0 0; }
+  li { padding: .5rem 0; border-top: 1px solid var(--line); }
+  small { display: block; opacity: .7; }
+  summary { cursor: pointer; font-weight: 600; }
+  #message { color: var(--accent); font-weight: 600; min-height: 1.5rem; margin: .5rem 0 0; }
+</style>
+
+<header>
+  <h1>💸 Splid</h1>
+  <label style="display:flex;align-items:center;gap:.4rem">I am <select id="me"></select></label>
+  <button class="link" id="logout">Lock</button>
+</header>
+<p id="message" role="status"></p>
+
+<section id="balanceCard">
+  <h2>My balance</h2>
+  <p id="summary"></p>
+  <label>With <select id="with"></select></label>
+  <ul id="mine"></ul>
+  <button id="settleAll" hidden>Mark everything I owe as paid</button>
+</section>
+
+<section id="expenseCard">
+  <h2>Add expense</h2>
+  <form id="expense">
+    <label>What for <input name="description" maxlength="100" required></label>
+    <label>Amount ($) <input name="amount" type="number" inputmode="decimal" min="0.01" max="100000" step="0.01" required></label>
+    <label>Paid by <select name="paidBy"></select></label>
+    <fieldset id="shared"><legend>Split equally between</legend></fieldset>
+    <button class="primary">Add expense</button>
+  </form>
+</section>
+
+<section>
+  <details><summary>Everyone's balances</summary><ul id="all"></ul></details>
+</section>
+<section>
+  <details><summary>History</summary><ul id="history"></ul></details>
+</section>
+<section>
+  <details id="peopleBox"><summary>Roommates</summary>
+    <ul id="people"></ul>
+    <form id="member">
+      <label>Name <input name="name" maxlength="30" required></label>
+      <button>Add roommate</button>
+    </form>
+  </details>
+</section>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const money = (cents) => '$' + (cents / 100).toFixed(2);
+  let data = { members: [], entries: [], debts: [] };
+  // Which roommate this device belongs to; storage can be blocked, so it is optional.
+  let me = 0;
+  try { me = Number(localStorage.getItem('me')); } catch {}
+
+  const name = (id) => data.members.find((m) => m.id === id)?.name ?? '?';
+
+  // Builds elements with textContent only, so names and descriptions are never run as HTML.
+  function el(tag, text, props = {}) {
+    return Object.assign(document.createElement(tag), { textContent: text, ...props });
+  }
+  function row(text, detail, button) {
+    const li = el('li', '');
+    const label = el('span', text);
+    if (detail) label.append(el('small', detail));
+    li.append(label, ...(button ? [button] : []));
+    return li;
+  }
+  function options(select, list, value) {
+    select.replaceChildren(...list.map(([v, t]) => el('option', t, { value: v })));
+    if (list.some(([v]) => v === value)) select.value = value;
+  }
+
+  async function call(path, method = 'GET', body) {
+    const res = await fetch(path, { method, body: body && JSON.stringify(body) });
+    if (res.status === 401) location.reload();
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error);
+    return out;
+  }
+
+  // Runs one change, then reloads balances. Returns true if it was saved.
+  async function save(work, done) {
+    const buttons = [...document.querySelectorAll('button')];
+    buttons.forEach((b) => (b.disabled = true));
+    let ok = false;
+    try {
+      const out = await work();
+      ok = true;
+      $('message').textContent = out?.duplicate ? 'Already saved with the first details. Check History.' : done;
+    }
+    catch (e) { $('message').textContent = e.message; }
+    buttons.forEach((b) => (b.disabled = false));
+    await load();
+    return ok;
+  }
+
+  async function load() {
+    try { data = await call('/api/state'); render(); }
+    catch (e) { $('message').textContent = 'Could not load: ' + e.message; }
+  }
+
+  const pay = (d) => call('/api/settle', 'POST', { id: crypto.randomUUID(), from: d.from, to: d.to, amount: d.cents });
+
+  function render() {
+    const people = data.members.map((m) => [m.id, m.name]);
+    if (!data.members.some((m) => m.id === me)) me = 0;
+    options($('me'), me ? people : [[0, 'Choose your name'], ...people], me);
+    $('peopleBox').open ||= data.members.length < 2;
+    $('balanceCard').hidden = $('expenseCard').hidden = !me || data.members.length < 2;
+    $('people').replaceChildren(...data.members.map((m) => row(m.name)));
+
+    const form = $('expense');
+    options(form.elements.paidBy, people, Number(form.elements.paidBy.value) || me);
+    // Keep ticks the user already changed; new people start ticked.
+    const unticked = new Set([...$('shared').querySelectorAll('input:not(:checked)')].map((i) => i.value));
+    $('shared').replaceChildren($('shared').firstElementChild, ...data.members.map((m) => {
+      const label = el('label', '');
+      label.append(el('input', '', { type: 'checkbox', value: m.id, checked: !unticked.has(String(m.id)) }), m.name);
+      return label;
+    }));
+
+    const withId = Number($('with').value);
+    options($('with'), [[0, 'Everyone'], ...people.filter(([id]) => id !== me)], withId);
+    const chosen = Number($('with').value);
+
+    const mine = data.debts.filter((d) => (d.from === me || d.to === me) &&
+      (!chosen || d.from === chosen || d.to === chosen));
+    const sum = (list) => list.reduce((t, d) => t + d.cents, 0);
+    const owing = mine.filter((d) => d.from === me);
+    $('summary').textContent = mine.length
+      ? `You owe ${money(sum(owing))} · You are owed ${money(sum(mine) - sum(owing))}`
+      : 'All square 🎉';
+    $('mine').replaceChildren(...mine.map((d) => {
+      const iOwe = d.from === me;
+      const text = iOwe ? `You owe ${name(d.to)} ${money(d.cents)}` : `${name(d.from)} owes you ${money(d.cents)}`;
+      const button = el('button', iOwe ? 'I paid this' : 'I got paid', { onclick: () => {
+        if (confirm(`${text}. Mark it as paid?`)) save(() => pay(d), 'Balance closed');
+      } });
+      return row(text, '', button);
+    }));
+    $('settleAll').hidden = chosen !== 0 || owing.length < 2;
+    $('settleAll').onclick = () => {
+      if (!confirm(`Mark ${money(sum(owing))} to ${owing.length} people as paid?`)) return;
+      save(async () => { for (const d of owing) await pay(d); }, 'All paid');
+    };
+
+    $('all').replaceChildren(...(data.debts.length
+      ? data.debts.map((d) => row(`${name(d.from)} owes ${name(d.to)} ${money(d.cents)}`))
+      : [row('Nobody owes anything')]));
+
+    $('history').replaceChildren(...data.entries.map((e) => {
+      const total = e.shares.reduce((t, s) => t + s.cents, 0);
+      const isPayment = e.kind === 'payment';
+      const text = isPayment
+        ? `${name(e.paid_by)} paid ${name(e.shares[0].member)} ${money(total)}`
+        : `${e.description}: ${money(total)}`;
+      const detail = new Date(e.created_at.replace(' ', 'T') + 'Z').toLocaleDateString() + (isPayment ? ''
+        : ` · ${name(e.paid_by)} paid · split: ${e.shares.map((s) => `${name(s.member)} ${money(s.cents)}`).join(', ')}`);
+      const button = el('button', 'Delete', { onclick: () => {
+        if (confirm(`Delete "${text}"? Balances will be recalculated. This cannot be undone.`))
+          save(() => call('/api/entries/' + e.id, 'DELETE'), 'Deleted');
+      } });
+      return row(text, detail, button);
+    }));
+  }
+
+  $('me').onchange = () => {
+    me = Number($('me').value);
+    try { localStorage.setItem('me', me); } catch {}
+    $('expense').elements.paidBy.value = me;
+    render();
+  };
+  $('with').onchange = render;
+
+  // Same id until saved, so retrying after a dropped connection cannot add it twice.
+  let expenseId = crypto.randomUUID();
+  $('expense').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const body = {
+      id: expenseId,
+      description: f.description.value,
+      amount: Math.round(Number(f.amount.value) * 100),
+      paidBy: Number(f.paidBy.value),
+      sharedWith: [...$('shared').querySelectorAll('input:checked')].map((i) => Number(i.value)),
+    };
+    if (await save(() => call('/api/expenses', 'POST', body), 'Expense added')) {
+      expenseId = crypto.randomUUID();
+      f.description.value = f.amount.value = '';
+      f.paidBy.value = me;
+      $('shared').querySelectorAll('input').forEach((i) => (i.checked = true));
+    }
+  };
+  $('member').onsubmit = async (e) => {
+    e.preventDefault();
+    const input = e.target.elements.name;
+    if (await save(() => call('/api/members', 'POST', { name: input.value }), 'Roommate added')) input.value = '';
+  };
+  $('logout').onclick = async () => { await call('/logout', 'POST'); location.reload(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  load();
+</script>
+</html>
