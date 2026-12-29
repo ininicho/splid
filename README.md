@@ -10,7 +10,7 @@ Needs Node 22+, `ininicho.com` active in your Cloudflare account, and no existin
 2. `npx wrangler login`
 3. `npx wrangler d1 create splid`, then paste the `database_id` into `wrangler.jsonc`. If it offers to add the binding for you, say no.
 4. `npx wrangler d1 execute splid --remote --file=schema.sql`
-5. `npm run deploy` (creates the DNS record and certificate)
+5. `npm run deploy` (creates the DNS record and certificate). Migrated this step to Cloudflare Builds
 6. `npx wrangler secret put ACCESS_CODE`. Use a long phrase, such as four random words.
 
 Open https://splid.ininicho.com, enter the code, and add your roommates.
